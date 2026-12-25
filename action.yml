@@ -102,7 +102,7 @@ runs:
       run: "${GITHUB_ACTION_PATH}/scripts/run_signcheck.sh"
 
     - name: Upload SARIF to GitHub Code Scanning
-      if: always() && inputs.upload-sarif == 'true' && inputs.sarif-out != '' && steps.signcheck.outputs.sarif-report != ''
+      if: "!cancelled() && inputs.upload-sarif == 'true' && inputs.sarif-out != '' && steps.signcheck.outputs.sarif-report != ''"
       uses: github/codeql-action/upload-sarif@85fbd84f16fa50e45d9220231f4d97196476e3bf # codeql-bundle-v2.27.7
       with:
         sarif_file: ${{ steps.signcheck.outputs.sarif-report }}

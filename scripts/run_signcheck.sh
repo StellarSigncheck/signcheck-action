@@ -4,6 +4,8 @@ set -euo pipefail
 write_output() {
   local key="$1"
   local val="$2"
+  val="${val//$'\r'/}"
+  val="${val//$'\n'/}"
   if [ -n "${GITHUB_OUTPUT:-}" ]; then
     printf '%s=%s\n' "$key" "$val" >> "$GITHUB_OUTPUT"
   fi
@@ -62,6 +64,17 @@ FAIL_ON_BLOCK="${INPUT_FAIL_ON_BLOCK:-true}"
 if [ "$FAIL_ON_BLOCK" != "true" ] && [ "$FAIL_ON_BLOCK" != "false" ]; then
   fail_config "fail-on-block must be 'true' or 'false'"
 fi
+
+case "${INPUT_JSON_OUT:-}" in
+  *$'\n'*|*$'\r'*)
+    fail_config "json-out must not contain newline characters"
+    ;;
+esac
+case "${INPUT_SARIF_OUT:-}" in
+  *$'\n'*|*$'\r'*)
+    fail_config "sarif-out must not contain newline characters"
+    ;;
+esac
 
 PACK_SHA256=""
 if [ -n "$POLICY_PACK" ]; then
@@ -187,6 +200,14 @@ if [ -n "$SARIF_OUT" ] && { [ "$RC" -eq 0 ] || [ "$RC" -eq 2 ]; }; then
   set -e
   if [ "$SARIF_RC" -eq 0 ] || [ "$SARIF_RC" -eq 2 ]; then
     SARIF_EMITTED="$SARIF_OUT"
+  else
+    RC="$SARIF_RC"
+    write_output "verdict" "ERROR"
+    write_output "exit-code" "$RC"
+    write_output "json-report" "$JSON_OUT"
+    write_output "sarif-report" ""
+    write_output "findings-count" "0"
+    exit "$RC"
   fi
 fi
 
@@ -210,6 +231,7 @@ net = rep.get("network_context", {})
 net_label = net.get("alias") or net.get("network_id") or "none (Level A)"
 
 if summary_path:
+    safe_policy = policy_label.replace("\r", " ").replace("\n", " ").replace("|", "\\|")
     lines = [
         "### StellarSigncheck Report",
         "",
@@ -217,7 +239,7 @@ if summary_path:
         "| :--- | :--- |",
         f"| Verdict | `{verdict}` |",
         f"| Exit Code | `{rc}` |",
-        f"| Policy | `{policy_label}` |",
+        f"| Policy | `{safe_policy}` |",
         f"| Network | `{net_label}` |",
         f"| Findings | `{len(findings)}` |",
         "",
@@ -228,7 +250,7 @@ if summary_path:
             "| :--- | :--- | :--- | :--- | :--- |",
         ])
         for item in findings[:20]:
-            msg = str(item.get("message", "")).replace("|", "\\|")
+            msg = str(item.get("message", "")).replace("\r", " ").replace("\n", " ").replace("|", "\\|")
             lines.append(
                 f"| `{item.get('rule_id', '')}` | `{item.get('severity', '')}` | `{item.get('status', '')}` | `{item.get('xdr_path', '')}` | {msg} |"
             )

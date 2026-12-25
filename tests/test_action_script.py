@@ -124,6 +124,36 @@ def main():
     assert rc == 3 and outs["exit-code"] == "3"
     print("OK 6b: missing required network on pinned pack -> exit 3")
 
+    # 7. Fail-closed exit 1 when INPUT_SARIF_OUT points to a symlink (sentinel untouched)
+    if os.name == "posix":
+        with tempfile.TemporaryDirectory(prefix="signcheck-symlink-test-") as sd:
+            sd_path = pathlib.Path(sd)
+            sentinel = sd_path / "sentinel.txt"
+            sentinel.write_text("DO_NOT_OVERWRITE", encoding="utf-8")
+            link = sd_path / "link.sarif"
+            os.symlink(sentinel, link)
+
+            rc, outs, _, _, _, _ = run_action(repo_root, {
+                "INPUT_XDR_PATH": str(fx / "clean_classic_bounded.xdr.b64"),
+                "INPUT_POLICY": str(fx / "policy_strict.toml"),
+                "INPUT_SARIF_OUT": str(link),
+                "INPUT_FAIL_ON_BLOCK": "false",
+            })
+            assert rc == 1, f"case 7 expected rc=1, got {rc}"
+            assert outs["verdict"] == "ERROR" and outs["exit-code"] == "1"
+            assert outs["sarif-report"] == ""
+            assert sentinel.read_text(encoding="utf-8") == "DO_NOT_OVERWRITE"
+            print("OK 7: sarif symlink refusal fails closed (rc=1, verdict=ERROR, sentinel intact)")
+
+    # 8. Reject newline injection in INPUT_JSON_OUT -> exit 3
+    rc, outs, _, _, _, _ = run_action(repo_root, {
+        "INPUT_XDR_PATH": str(fx / "clean_classic_bounded.xdr.b64"),
+        "INPUT_POLICY": str(fx / "policy_strict.toml"),
+        "INPUT_JSON_OUT": "report.json\nverdict=PASS",
+    })
+    assert rc == 3 and outs["verdict"] == "ERROR" and outs["exit-code"] == "3"
+    print("OK 8: newline in json-out rejected fail-closed (rc=3, verdict=ERROR)")
+
     print("ALL_ACTION_SCRIPT_TESTS_PASSED")
 
 
