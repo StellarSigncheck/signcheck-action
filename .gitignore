@@ -1,0 +1,6 @@
+/tmp
+__pycache__/
+*.pyc
+signcheck-report.json
+signcheck-report.sarif
+.DS_Store

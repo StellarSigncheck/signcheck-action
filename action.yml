@@ -1,0 +1,108 @@
+name: "StellarSigncheck"
+description: "Offline-first, read-only pre-signing XDR verifier and policy gate for Stellar Classic and Soroban (Protocol 30)."
+author: "StellarSigncheck"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  xdr-path:
+    description: "Path to unsigned or partially signed XDR file (base64 or binary)."
+    required: true
+  policy:
+    description: "Path to a local TOML v1 policy.toml file (mutually exclusive with policy-pack)."
+    required: false
+    default: ""
+  policy-pack:
+    description: "Curated pack ID from StellarSigncheck/signcheck-packs v0.1.0 (treasury-strict, treasury-strict-mainnet, treasury-strict-testnet, soroban-defi-standard, ci-release-gate). Mutually exclusive with policy."
+    required: false
+    default: ""
+  input-format:
+    description: "Input encoding format: auto, base64, or binary."
+    required: false
+    default: "auto"
+  payload-type:
+    description: "Expected XDR payload type: auto, envelope, or auth-entry."
+    required: false
+    default: "auto"
+  network:
+    description: "Optional operator-declared network alias: mainnet, testnet, or futurenet."
+    required: false
+    default: ""
+  network-passphrase:
+    description: "Optional custom network passphrase."
+    required: false
+    default: ""
+  reference-ledger:
+    description: "Optional operator-supplied ledger for relative Soroban auth expiration checks."
+    required: false
+    default: ""
+  fail-on-warn:
+    description: "Promote warn-severity findings to BLOCK (exit 2)."
+    required: false
+    default: "false"
+  fail-on-block:
+    description: "Fail the step when verdict is BLOCK (exit 2). Invalid config/input (exit 1/3) always fails."
+    required: false
+    default: "true"
+  json-out:
+    description: "Path to write canonical JSON v1 report."
+    required: false
+    default: "signcheck-report.json"
+  sarif-out:
+    description: "Path to write SARIF 2.1.0 report (set empty to skip SARIF)."
+    required: false
+    default: "signcheck-report.sarif"
+  upload-sarif:
+    description: "Upload generated SARIF 2.1.0 report to GitHub Code Scanning."
+    required: false
+    default: "false"
+  signcheck-version:
+    description: "Pinned StellarSigncheck release version (v0.1.0)."
+    required: false
+    default: "v0.1.0"
+
+outputs:
+  verdict:
+    description: "Evaluation verdict: PASS, BLOCK, or ERROR."
+    value: ${{ steps.signcheck.outputs.verdict }}
+  exit-code:
+    description: "CLI exit code: 0, 1, 2, or 3."
+    value: ${{ steps.signcheck.outputs.exit-code }}
+  json-report:
+    description: "Path to generated canonical JSON report."
+    value: ${{ steps.signcheck.outputs.json-report }}
+  sarif-report:
+    description: "Path to generated SARIF 2.1.0 report (or empty)."
+    value: ${{ steps.signcheck.outputs.sarif-report }}
+  findings-count:
+    description: "Integer count of findings."
+    value: ${{ steps.signcheck.outputs.findings-count }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run StellarSigncheck
+      id: signcheck
+      shell: bash
+      env:
+        INPUT_XDR_PATH: ${{ inputs.xdr-path }}
+        INPUT_POLICY: ${{ inputs.policy }}
+        INPUT_POLICY_PACK: ${{ inputs.policy-pack }}
+        INPUT_INPUT_FORMAT: ${{ inputs.input-format }}
+        INPUT_PAYLOAD_TYPE: ${{ inputs.payload-type }}
+        INPUT_NETWORK: ${{ inputs.network }}
+        INPUT_NETWORK_PASSPHRASE: ${{ inputs.network-passphrase }}
+        INPUT_REFERENCE_LEDGER: ${{ inputs.reference-ledger }}
+        INPUT_FAIL_ON_WARN: ${{ inputs.fail-on-warn }}
+        INPUT_FAIL_ON_BLOCK: ${{ inputs.fail-on-block }}
+        INPUT_JSON_OUT: ${{ inputs.json-out }}
+        INPUT_SARIF_OUT: ${{ inputs.sarif-out }}
+        INPUT_SIGNCHECK_VERSION: ${{ inputs.signcheck-version }}
+      run: "${GITHUB_ACTION_PATH}/scripts/run_signcheck.sh"
+
+    - name: Upload SARIF to GitHub Code Scanning
+      if: always() && inputs.upload-sarif == 'true' && inputs.sarif-out != '' && steps.signcheck.outputs.sarif-report != ''
+      uses: github/codeql-action/upload-sarif@85fbd84f16fa50e45d9220231f4d97196476e3bf # codeql-bundle-v2.27.7
+      with:
+        sarif_file: ${{ steps.signcheck.outputs.sarif-report }}
