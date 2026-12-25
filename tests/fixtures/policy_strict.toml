@@ -1,0 +1,16 @@
+schema_version = "1"
+name = "action-test-strict"
+description = "Minimal strict policy for signcheck-action tests."
+
+[rules.classic_account_merge]
+severity = "block"
+
+[rules.classic_max_fee]
+severity = "block"
+max_fee_stroops = 100000
+
+[rules.classic_time_bounds]
+severity = "block"
+require_time_bounds = true
+disallow_open_max_time = true
+max_validity_window_secs = 3600
