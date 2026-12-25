@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="StellarSigncheck Action emblem">
+  <defs>
+    <linearGradient id="actShieldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0EA5E9" />
+      <stop offset="100%" stop-color="#1E40AF" />
+    </linearGradient>
+  </defs>
+  <path d="M60 10 L102 26 V60 C102 85 84 103 60 112 C36 103 18 85 18 60 V26 Z" fill="url(#actShieldGrad)" />
+  <polygon points="48,40 82,60 48,80" fill="#FFFFFF" fill-opacity="0.95" />
+</svg>
