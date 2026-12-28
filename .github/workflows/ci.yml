@@ -197,6 +197,8 @@ jobs:
       - name: E2E 7 - Opt-in RPC CAP-85 resolution with masked rpc-header
         id: e2e_rpc_cap85
         uses: ./
+        env:
+          GITHUB_STEP_SUMMARY: /tmp/e2e7_summary.md
         with:
           xdr-path: tests/fixtures/attack_soroban_deploy_cap85.xdr.b64
           policy: /tmp/e2e_cap85_allow.toml
@@ -219,8 +221,8 @@ jobs:
           test "$EXIT_CODE" = "0"
           python3 -c 'import json; d=json.load(open("e2e7.json")); r=d["rpc_enrichment"]; assert d["verdict"]=="PASS"; assert r["rpc_url_sanitized"]=="http://127.0.0.1:18088"; assert r["cap85_resolutions"][0]["status"]=="RESOLVED"'
           ! grep -q "MOCK_SECRET_REDACTION_CHECK" e2e7.json
-          grep -q "http://127.0.0.1:18088" "$GITHUB_STEP_SUMMARY"
-          ! grep -q "MOCK_SECRET_REDACTION_CHECK" "$GITHUB_STEP_SUMMARY"
+          grep -q "http://127.0.0.1:18088" /tmp/e2e7_summary.md
+          ! grep -q "MOCK_SECRET_REDACTION_CHECK" /tmp/e2e7_summary.md
 
       - name: E2E 8 - Unknown mode fails closed
         id: e2e_bad_mode
