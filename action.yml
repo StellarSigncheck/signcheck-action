@@ -14,7 +14,7 @@ inputs:
     required: false
     default: ""
   policy-pack:
-    description: "Curated pack ID from StellarSigncheck/signcheck-packs v0.1.0 (treasury-strict, treasury-strict-mainnet, treasury-strict-testnet, soroban-defi-standard, ci-release-gate). Mutually exclusive with policy."
+    description: "Curated pack ID from StellarSigncheck/signcheck-packs v0.2.0 (treasury-strict, treasury-strict-mainnet, treasury-strict-testnet, soroban-defi-standard, soroban-cap85-governed, ci-release-gate). Mutually exclusive with policy."
     required: false
     default: ""
   input-format:
@@ -58,9 +58,9 @@ inputs:
     required: false
     default: "false"
   signcheck-version:
-    description: "Pinned StellarSigncheck release version (v0.1.0)."
+    description: "Pinned StellarSigncheck release version (v0.2.0)."
     required: false
-    default: "v0.1.0"
+    default: "v0.2.0"
 
 outputs:
   verdict:

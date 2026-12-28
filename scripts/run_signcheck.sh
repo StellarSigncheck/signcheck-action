@@ -36,9 +36,9 @@ fail_config() {
 }
 
 # 1. Strict input validation before any download
-SIGNCHECK_VERSION="${INPUT_SIGNCHECK_VERSION:-v0.1.0}"
-if [ "$SIGNCHECK_VERSION" != "v0.1.0" ]; then
-  fail_config "unsupported signcheck-version '${SIGNCHECK_VERSION}' (only v0.1.0 is pinned)"
+SIGNCHECK_VERSION="${INPUT_SIGNCHECK_VERSION:-v0.2.0}"
+if [ "$SIGNCHECK_VERSION" != "v0.2.0" ]; then
+  fail_config "unsupported signcheck-version '${SIGNCHECK_VERSION}' (only v0.2.0 is pinned)"
 fi
 
 XDR_PATH="${INPUT_XDR_PATH:-}"
@@ -82,6 +82,9 @@ if [ -n "$POLICY_PACK" ]; then
     ci-release-gate)
       PACK_SHA256="617ec7d94a184f27799d6c8f65b07678a7590f026eed0b1b7d0fd5576ff5a329"
       ;;
+    soroban-cap85-governed)
+      PACK_SHA256="5d8a35fed09c0683fb4ae0690471555263f1337e560a7d885d583e39b73dc3b7"
+      ;;
     soroban-defi-standard)
       PACK_SHA256="30a661450add4107c92baada78d12de3462aef7ca59596a66c3daa35b4362b3f"
       ;;
@@ -100,7 +103,7 @@ if [ -n "$POLICY_PACK" ]; then
   esac
 fi
 
-# 2. Detect OS/Arch and map to pinned v0.1.0 tarball SHA-256
+# 2. Detect OS/Arch and map to pinned v0.2.0 tarball SHA-256
 OS_NAME="$(uname -s)"
 ARCH_NAME="$(uname -m)"
 TARGET=""
@@ -109,19 +112,19 @@ TARBALL_SHA256=""
 case "${OS_NAME}:${ARCH_NAME}" in
   Linux:x86_64)
     TARGET="x86_64-unknown-linux-gnu"
-    TARBALL_SHA256="1746364719d731ff44ee9083187ec22983e5332bac8268d33ac877f335ced58e"
+    TARBALL_SHA256="903d9b67fb063e93120994e2ff0ac12ef233f1a63a368eba6854a5a56f748415"
     ;;
   Linux:aarch64|Linux:arm64)
     TARGET="aarch64-unknown-linux-gnu"
-    TARBALL_SHA256="ae5f6fa6057cfac6fc674f4efc94c691fd116da743d1166e143235dd5542e093"
+    TARBALL_SHA256="c08f9e4bb75b02be73b9701c03209f157c782f945b83495db0e105013aa0cb03"
     ;;
   Darwin:arm64|Darwin:aarch64)
     TARGET="aarch64-apple-darwin"
-    TARBALL_SHA256="1bb729842f4d70318f5861b171ccf6632e2d75be55ef89b484f331e5780ae8ba"
+    TARBALL_SHA256="6361410d3406c35e2d675a0a9f0a1ef8ffa775f56773f8d54b8812b6895effb2"
     ;;
   Darwin:x86_64)
     TARGET="x86_64-apple-darwin"
-    TARBALL_SHA256="4a3d62a3ed51b1aa9feccf3a41090be047a8021214236f391e62de972edfa52f"
+    TARBALL_SHA256="6a542430d37e27c35159d467f2824a621cc3a7e81455a676e2ec513c474e1067"
     ;;
   *)
     echo "error: unsupported runner platform ${OS_NAME}/${ARCH_NAME}" >&2
@@ -142,7 +145,7 @@ tar -xzf "$TARBALL_PATH" -C "$WORK_DIR"
 
 BIN_PATH="${WORK_DIR}/stellar-signcheck-${SIGNCHECK_VERSION}-${TARGET}/stellar-signcheck"
 VER_OUT="$("$BIN_PATH" --version)"
-if [ "$VER_OUT" != "stellar-signcheck 0.1.0" ]; then
+if [ "$VER_OUT" != "stellar-signcheck 0.2.0" ]; then
   echo "error: unexpected binary version '${VER_OUT}'" >&2
   exit 1
 fi
@@ -151,11 +154,11 @@ fi
 RESOLVED_POLICY="$POLICY_FILE"
 POLICY_LABEL="$POLICY_FILE"
 if [ -n "$POLICY_PACK" ]; then
-  PACK_URL="https://raw.githubusercontent.com/StellarSigncheck/signcheck-packs/v0.1.0/packs/${POLICY_PACK}/policy.toml"
+  PACK_URL="https://raw.githubusercontent.com/StellarSigncheck/signcheck-packs/c0c02ab3acf48f23885c758bbe4ead274058aaad/packs/${POLICY_PACK}/policy.toml"
   RESOLVED_POLICY="${WORK_DIR}/policy.toml"
   curl -fsSL "$PACK_URL" -o "$RESOLVED_POLICY"
   verify_sha256 "$PACK_SHA256" "$RESOLVED_POLICY"
-  POLICY_LABEL="pack:${POLICY_PACK} (v0.1.0)"
+  POLICY_LABEL="pack:${POLICY_PACK} (v0.2.0)"
 fi
 
 # 4. Build safe argv array (zero eval, zero unquoted expansions)
