@@ -175,6 +175,7 @@ def main():
     assert rc == 0, f"case 10 failed: rc={rc} err={err}"
     assert outs["verdict"] == "PASS" and outs["exit-code"] == "0"
     assert outs["diff-identical"] == "true" and outs["diff-highest-risk"] == "NONE"
+    assert int(outs["findings-count"]) == 0
     assert "StellarSigncheck Diff Report" in summary
     print("OK 10: diff mode seq_shift identical (rc=0)")
 
@@ -188,6 +189,7 @@ def main():
     assert rc == 2, f"case 11 failed: rc={rc} err={err}"
     assert outs["verdict"] == "BLOCK" and outs["exit-code"] == "2"
     assert outs["diff-identical"] == "false" and outs["diff-highest-risk"] == "CRITICAL"
+    assert int(outs["findings-count"]) > 0
     print("OK 11: diff mode soroban_args escalation (rc=2, CRITICAL)")
 
     # 12. Unknown mode fails closed (rc=3)
@@ -238,12 +240,34 @@ def main():
             assert rc == 0, f"case 13 failed: rc={rc} err={err}"
             assert outs["verdict"] == "PASS" and outs["exit-code"] == "0"
             assert j["rpc_enrichment"] is not None
+            assert j["rpc_enrichment"]["rpc_url_sanitized"] == f"http://127.0.0.1:{port}"
+            assert j["rpc_enrichment"]["ledger_sequence"] == 123456
+            assert f"http://127.0.0.1:{port}" in summary
+            assert "ledger `123456`" in summary
+            assert "CAP-85 resolved `1/1`" in summary
             assert secret_val not in json.dumps(j)
             assert secret_val not in summary
             assert secret_val not in err
             print("OK 13: hermetic loopback RPC CAP-85 resolution + secret redaction (rc=0)")
     finally:
         srv.shutdown()
+
+    # 14. Reject CR/LF in INPUT_RPC_HEADER -> exit 3 without emitting ::add-mask::
+    proc_crlf = subprocess.run(
+        [str(repo_root / "scripts" / "run_signcheck.sh")],
+        env={
+            **{k: v for k, v in os.environ.items() if not k.startswith("INPUT_")},
+            "INPUT_XDR_PATH": str(fx / "clean_classic_bounded.xdr.b64"),
+            "INPUT_POLICY": str(fx / "policy_strict.toml"),
+            "INPUT_RPC_URL": "http://127.0.0.1:18088",
+            "INPUT_RPC_HEADER": "Authorization: Bearer abc\n::error::injected",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert proc_crlf.returncode == 3, f"case 14 expected rc=3, got {proc_crlf.returncode}"
+    assert "::add-mask::" not in proc_crlf.stdout
+    print("OK 14: CR/LF in rpc-header rejected fail-closed without ::add-mask:: (rc=3)")
 
     print("ALL_ACTION_SCRIPT_TESTS_PASSED")
 

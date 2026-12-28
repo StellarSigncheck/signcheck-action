@@ -167,11 +167,13 @@ jobs:
           OUTCOME: ${{ steps.e2e_diff_crit.outcome }}
           RISK: ${{ steps.e2e_diff_crit.outputs.diff-highest-risk }}
           EXIT_CODE: ${{ steps.e2e_diff_crit.outputs.exit-code }}
+          FINDINGS_COUNT: ${{ steps.e2e_diff_crit.outputs.findings-count }}
         run: |
           set -euo pipefail
           test "$OUTCOME" = "failure"
           test "$RISK" = "CRITICAL"
           test "$EXIT_CODE" = "2"
+          test "$FINDINGS_COUNT" -gt 0
 
       - name: E2E 7 - Start hermetic loopback mock RPC server
         run: |
@@ -215,8 +217,10 @@ jobs:
           kill "$(cat /tmp/mock_rpc.pid)" || true
           test "$VERDICT" = "PASS"
           test "$EXIT_CODE" = "0"
-          python3 -c 'import json; d=json.load(open("e2e7.json")); assert d["verdict"]=="PASS"; assert d["rpc_enrichment"] is not None'
+          python3 -c 'import json; d=json.load(open("e2e7.json")); r=d["rpc_enrichment"]; assert d["verdict"]=="PASS"; assert r["rpc_url_sanitized"]=="http://127.0.0.1:18088"; assert r["cap85_resolutions"][0]["status"]=="RESOLVED"'
           ! grep -q "MOCK_SECRET_REDACTION_CHECK" e2e7.json
+          grep -q "http://127.0.0.1:18088" "$GITHUB_STEP_SUMMARY"
+          ! grep -q "MOCK_SECRET_REDACTION_CHECK" "$GITHUB_STEP_SUMMARY"
 
       - name: E2E 8 - Unknown mode fails closed
         id: e2e_bad_mode

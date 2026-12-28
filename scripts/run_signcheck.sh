@@ -48,6 +48,11 @@ validate_bool() {
 
 # Mask rpc-header immediately if supplied (never echo or pass on CLI argv)
 RPC_HEADER="${INPUT_RPC_HEADER:-}"
+case "$RPC_HEADER" in
+  *$'\n'*|*$'\r'*)
+    fail_config "rpc-header must not contain CR/LF characters"
+    ;;
+esac
 if [ -n "$RPC_HEADER" ]; then
   printf '::add-mask::%s\n' "$RPC_HEADER"
 fi
@@ -428,10 +433,11 @@ if summary_path:
         f"| Findings | `{len(findings)}` |",
     ]
     if isinstance(rpc, dict):
-        endpoint = str(rpc.get("endpoint", "")).replace("\r", " ").replace("\n", " ").replace("|", "\\|")
-        ledger = rpc.get("latest_ledger")
-        resolved = rpc.get("cap85_resolved", 0)
-        lines.append(f"| RPC Enrichment | `{endpoint}` (ledger `{ledger}`, CAP-85 resolved `{resolved}`) |")
+        endpoint = str(rpc.get("rpc_url_sanitized", "")).replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+        ledger = rpc.get("ledger_sequence")
+        resolutions = rpc.get("cap85_resolutions") or []
+        resolved = sum(1 for r in resolutions if isinstance(r, dict) and r.get("status") == "RESOLVED")
+        lines.append(f"| RPC Enrichment | `{endpoint}` (ledger `{ledger}`, CAP-85 resolved `{resolved}/{len(resolutions)}`) |")
     lines.append("")
     if findings:
         lines.extend([

@@ -2,7 +2,7 @@
 
 All notable changes to `StellarSigncheck/signcheck-action` are documented in this file.
 
-## [0.2.0] - 2026-12-27
+## [0.2.0] - 2026-12-28
 
 ### Added
 - Offline structural diff mode (`mode: diff`) with `left-xdr`, `right-xdr`, `ignore-sequence`, `ignore-time-bounds-shift`, `fail-on-change`, and `fail-on-escalation` inputs, plus `diff-identical`, `diff-highest-risk`, and `diff-json-path` outputs and Markdown Step Summary rendering.
