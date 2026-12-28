@@ -8,7 +8,7 @@ All notable changes to `StellarSigncheck/signcheck-action` are documented in thi
 - Offline structural diff mode (`mode: diff`) with `left-xdr`, `right-xdr`, `ignore-sequence`, `ignore-time-bounds-shift`, `fail-on-change`, and `fail-on-escalation` inputs, plus `diff-identical`, `diff-highest-risk`, and `diff-json-path` outputs and Markdown Step Summary rendering.
 - Opt-in read-only RPC enrichment inputs (`rpc-url`, `rpc-timeout-ms`, `rpc-header`, `allow-insecure-http`) for `mode: check`, passing `rpc-header` strictly via `SIGNCHECK_RPC_HEADER` with `::add-mask::` redaction.
 - Support for the pinned `soroban-cap85-governed` policy pack from `StellarSigncheck/signcheck-packs v0.2.0`.
-- Hermetic loopback mock RPC CAP-85 E2E test and offline `diff` E2E tests across `ubuntu-latest` and `macos-15`.
+- Hermetic loopback mock RPC CAP-85 E2E test and offline `diff` E2E tests across `ubuntu-latest` and `macos-latest`.
 
 ### Changed
 - Pinned default `stellar-signcheck` release binaries to `v0.2.0` across all 4 supported targets (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`).
