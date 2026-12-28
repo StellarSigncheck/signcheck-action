@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 
-def run_action(repo_root: pathlib.Path, env_overrides: dict):
+def run_action(repo_root: pathlib.Path, env_overrides: dict, return_stdout: bool = False):
     with tempfile.TemporaryDirectory(prefix="signcheck-action-test-") as td:
         td_path = pathlib.Path(td)
         gh_out = td_path / "gh_output"
@@ -45,6 +45,8 @@ def run_action(repo_root: pathlib.Path, env_overrides: dict):
         sarif_data = json.loads(sarif_out.read_text(encoding="utf-8")) if sarif_out.exists() else None
         json_data = json.loads(json_out.read_text(encoding="utf-8")) if json_out.exists() else None
         summary = gh_sum.read_text(encoding="utf-8") if gh_sum.exists() else ""
+        if return_stdout:
+            return proc.returncode, outputs, json_data, sarif_data, summary, proc.stdout, proc.stderr
         return proc.returncode, outputs, json_data, sarif_data, summary, proc.stderr
 
 
@@ -227,7 +229,7 @@ def main():
                 f'allowed_wasm_hashes = ["{mock_rpc_server.WASM_HASH.hex()}"]\n',
                 encoding="utf-8",
             )
-            rc, outs, j, _, summary, err = run_action(repo_root, {
+            rc, outs, j, _, summary, stdout, err = run_action(repo_root, {
                 "INPUT_XDR_PATH": str(fx / "attack_soroban_deploy_cap85.xdr.b64"),
                 "INPUT_POLICY": str(pol_path),
                 "INPUT_NETWORK": "testnet",
@@ -236,18 +238,24 @@ def main():
                 "INPUT_RPC_HEADER": auth_header,
                 "INPUT_RPC_TIMEOUT_MS": "5000",
                 "INPUT_SARIF_OUT": "",
-            })
+            }, return_stdout=True)
             assert rc == 0, f"case 13 failed: rc={rc} err={err}"
             assert outs["verdict"] == "PASS" and outs["exit-code"] == "0"
             assert j["rpc_enrichment"] is not None
             assert j["rpc_enrichment"]["rpc_url_sanitized"] == f"http://127.0.0.1:{port}"
             assert j["rpc_enrichment"]["ledger_sequence"] == 123456
+            assert "### StellarSigncheck Report" in summary
+            assert "| RPC Enrichment |" in summary
             assert f"http://127.0.0.1:{port}" in summary
             assert "ledger `123456`" in summary
             assert "CAP-85 resolved `1/1`" in summary
             assert secret_val not in json.dumps(j)
             assert secret_val not in summary
             assert secret_val not in err
+            stdout_non_mask = "\n".join(
+                line for line in stdout.splitlines() if not line.startswith("::add-mask::")
+            )
+            assert secret_val not in stdout_non_mask
             print("OK 13: hermetic loopback RPC CAP-85 resolution + secret redaction (rc=0)")
     finally:
         srv.shutdown()

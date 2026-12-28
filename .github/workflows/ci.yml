@@ -217,11 +217,8 @@ jobs:
           kill "$(cat /tmp/mock_rpc.pid)" || true
           test "$VERDICT" = "PASS"
           test "$EXIT_CODE" = "0"
-          python3 -c 'import json; d=json.load(open("e2e7.json")); r=d["rpc_enrichment"]; assert d["verdict"]=="PASS"; assert r["rpc_url_sanitized"]=="http://127.0.0.1:18088"; assert r["cap85_resolutions"][0]["status"]=="RESOLVED"'
+          python3 -c 'import json; d=json.load(open("e2e7.json")); r=d["rpc_enrichment"]; assert d["verdict"]=="PASS"; assert r["rpc_url_sanitized"]=="http://127.0.0.1:18088"; assert r["ledger_sequence"]==123456; assert len(r["cap85_resolutions"])==1 and r["cap85_resolutions"][0]["status"]=="RESOLVED"'
           ! grep -q "MOCK_SECRET_REDACTION_CHECK" e2e7.json
-          SUMMARY_DIR="$(dirname "$GITHUB_STEP_SUMMARY")"
-          grep -rq "http://127.0.0.1:18088" "$SUMMARY_DIR"
-          ! grep -rq "MOCK_SECRET_REDACTION_CHECK" "$SUMMARY_DIR"
 
       - name: E2E 8 - Unknown mode fails closed
         id: e2e_bad_mode
