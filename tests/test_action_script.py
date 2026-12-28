@@ -154,6 +154,97 @@ def main():
     assert rc == 3 and outs["verdict"] == "ERROR" and outs["exit-code"] == "3"
     print("OK 8: newline in json-out rejected fail-closed (rc=3, verdict=ERROR)")
 
+    # 9. soroban-cap85-governed offline fail-closed (rc=2, SC-CAP85-001)
+    rc, outs, j, _, _, err = run_action(repo_root, {
+        "INPUT_XDR_PATH": str(fx / "attack_soroban_deploy_cap85.xdr.b64"),
+        "INPUT_POLICY_PACK": "soroban-cap85-governed",
+    })
+    assert rc == 2, f"case 9 failed: rc={rc} err={err}"
+    assert outs["verdict"] == "BLOCK" and outs["exit-code"] == "2"
+    assert any(f["rule_id"] == "SC-CAP85-001" for f in j["findings"])
+    print("OK 9: soroban-cap85-governed offline fail-closed (rc=2)")
+
+    # 10. Diff mode: seq_shift with ignore-sequence + fail-on-change -> exit 0, identical=true
+    rc, outs, j, _, summary, err = run_action(repo_root, {
+        "INPUT_MODE": "diff",
+        "INPUT_LEFT_XDR": str(fx / "seq_shift_left.xdr.b64"),
+        "INPUT_RIGHT_XDR": str(fx / "seq_shift_right.xdr.b64"),
+        "INPUT_IGNORE_SEQUENCE": "true",
+        "INPUT_FAIL_ON_CHANGE": "true",
+    })
+    assert rc == 0, f"case 10 failed: rc={rc} err={err}"
+    assert outs["verdict"] == "PASS" and outs["exit-code"] == "0"
+    assert outs["diff-identical"] == "true" and outs["diff-highest-risk"] == "NONE"
+    assert "StellarSigncheck Diff Report" in summary
+    print("OK 10: diff mode seq_shift identical (rc=0)")
+
+    # 11. Diff mode: soroban_args with fail-on-escalation -> exit 2, CRITICAL
+    rc, outs, j, _, _, err = run_action(repo_root, {
+        "INPUT_MODE": "diff",
+        "INPUT_LEFT_XDR": str(fx / "soroban_args_left.xdr.b64"),
+        "INPUT_RIGHT_XDR": str(fx / "soroban_args_right.xdr.b64"),
+        "INPUT_FAIL_ON_ESCALATION": "true",
+    })
+    assert rc == 2, f"case 11 failed: rc={rc} err={err}"
+    assert outs["verdict"] == "BLOCK" and outs["exit-code"] == "2"
+    assert outs["diff-identical"] == "false" and outs["diff-highest-risk"] == "CRITICAL"
+    print("OK 11: diff mode soroban_args escalation (rc=2, CRITICAL)")
+
+    # 12. Unknown mode fails closed (rc=3)
+    rc, outs, _, _, _, _ = run_action(repo_root, {
+        "INPUT_MODE": "bogus",
+        "INPUT_XDR_PATH": str(fx / "clean_classic_bounded.xdr.b64"),
+        "INPUT_POLICY": str(fx / "policy_strict.toml"),
+    })
+    assert rc == 3 and outs["verdict"] == "ERROR" and outs["exit-code"] == "3"
+    print("OK 12: unknown mode fails closed (rc=3)")
+
+    # 13. Hermetic loopback mock RPC CAP-85 resolution + secret redaction check
+    import threading
+    from http.server import HTTPServer
+    import mock_rpc_server
+
+    secret_val = "MOCK_SECRET_REDACTION_CHECK"
+    auth_header = f"Authorization: Bearer {secret_val}"
+    srv = HTTPServer(("127.0.0.1", 0), mock_rpc_server.make_handler(f"Bearer {secret_val}"))
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        with tempfile.TemporaryDirectory(prefix="signcheck-rpc-pol-") as pd:
+            pol_path = pathlib.Path(pd) / "cap85_allow.toml"
+            pol_path.write_text(
+                'schema_version = "1"\n'
+                'name = "test-cap85-allow"\n'
+                '[rules.cap85_external_executables]\n'
+                'enabled = true\n'
+                'severity = "block"\n'
+                'on_indeterminate = "block"\n'
+                'on_resolved = "allow"\n'
+                'allowed_owners = ["CBCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEJ5HZ"]\n'
+                f'allowed_wasm_hashes = ["{mock_rpc_server.WASM_HASH.hex()}"]\n',
+                encoding="utf-8",
+            )
+            rc, outs, j, _, summary, err = run_action(repo_root, {
+                "INPUT_XDR_PATH": str(fx / "attack_soroban_deploy_cap85.xdr.b64"),
+                "INPUT_POLICY": str(pol_path),
+                "INPUT_NETWORK": "testnet",
+                "INPUT_RPC_URL": f"http://127.0.0.1:{port}",
+                "INPUT_ALLOW_INSECURE_HTTP": "true",
+                "INPUT_RPC_HEADER": auth_header,
+                "INPUT_RPC_TIMEOUT_MS": "5000",
+                "INPUT_SARIF_OUT": "",
+            })
+            assert rc == 0, f"case 13 failed: rc={rc} err={err}"
+            assert outs["verdict"] == "PASS" and outs["exit-code"] == "0"
+            assert j["rpc_enrichment"] is not None
+            assert secret_val not in json.dumps(j)
+            assert secret_val not in summary
+            assert secret_val not in err
+            print("OK 13: hermetic loopback RPC CAP-85 resolution + secret redaction (rc=0)")
+    finally:
+        srv.shutdown()
+
     print("ALL_ACTION_SCRIPT_TESTS_PASSED")
 
 

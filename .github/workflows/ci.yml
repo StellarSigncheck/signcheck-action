@@ -130,3 +130,108 @@ jobs:
           set -euo pipefail
           test "$OUTCOME" = "failure"
           test "$EXIT_CODE" = "2"
+
+      - name: E2E 5 - Offline diff mode (seq_shift identical)
+        id: e2e_diff_seq
+        uses: ./
+        with:
+          mode: diff
+          left-xdr: tests/fixtures/seq_shift_left.xdr.b64
+          right-xdr: tests/fixtures/seq_shift_right.xdr.b64
+          ignore-sequence: "true"
+          fail-on-change: "true"
+          json-out: e2e5.json
+
+      - name: Assert E2E 5 diff identical outputs
+        env:
+          IDENTICAL: ${{ steps.e2e_diff_seq.outputs.diff-identical }}
+          EXIT_CODE: ${{ steps.e2e_diff_seq.outputs.exit-code }}
+        run: |
+          set -euo pipefail
+          test "$IDENTICAL" = "true"
+          test "$EXIT_CODE" = "0"
+
+      - name: E2E 6 - Offline diff mode (soroban_args CRITICAL escalation)
+        id: e2e_diff_crit
+        continue-on-error: true
+        uses: ./
+        with:
+          mode: diff
+          left-xdr: tests/fixtures/soroban_args_left.xdr.b64
+          right-xdr: tests/fixtures/soroban_args_right.xdr.b64
+          fail-on-escalation: "true"
+          json-out: e2e6.json
+
+      - name: Assert E2E 6 diff escalation outputs
+        env:
+          OUTCOME: ${{ steps.e2e_diff_crit.outcome }}
+          RISK: ${{ steps.e2e_diff_crit.outputs.diff-highest-risk }}
+          EXIT_CODE: ${{ steps.e2e_diff_crit.outputs.exit-code }}
+        run: |
+          set -euo pipefail
+          test "$OUTCOME" = "failure"
+          test "$RISK" = "CRITICAL"
+          test "$EXIT_CODE" = "2"
+
+      - name: E2E 7 - Start hermetic loopback mock RPC server
+        run: |
+          set -euo pipefail
+          WASM_HASH="$(python3 tests/mock_rpc_server.py --print-wasm-hash)"
+          cat > /tmp/e2e_cap85_allow.toml <<EOF
+          schema_version = "1"
+          name = "e2e-cap85-allow"
+          [rules.cap85_external_executables]
+          enabled = true
+          severity = "block"
+          on_indeterminate = "block"
+          on_resolved = "allow"
+          allowed_owners = ["CBCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEJ5HZ"]
+          allowed_wasm_hashes = ["${WASM_HASH}"]
+          EOF
+          nohup python3 tests/mock_rpc_server.py --port 18088 --require-auth "Bearer MOCK_SECRET_REDACTION_CHECK" >/tmp/mock_rpc.log 2>&1 &
+          echo $! > /tmp/mock_rpc.pid
+          sleep 1
+
+      - name: E2E 7 - Opt-in RPC CAP-85 resolution with masked rpc-header
+        id: e2e_rpc_cap85
+        uses: ./
+        with:
+          xdr-path: tests/fixtures/attack_soroban_deploy_cap85.xdr.b64
+          policy: /tmp/e2e_cap85_allow.toml
+          network: testnet
+          rpc-url: http://127.0.0.1:18088
+          allow-insecure-http: "true"
+          rpc-header: "Authorization: Bearer MOCK_SECRET_REDACTION_CHECK"
+          rpc-timeout-ms: "5000"
+          json-out: e2e7.json
+          sarif-out: ""
+
+      - name: Assert E2E 7 RPC outputs and secret redaction
+        env:
+          VERDICT: ${{ steps.e2e_rpc_cap85.outputs.verdict }}
+          EXIT_CODE: ${{ steps.e2e_rpc_cap85.outputs.exit-code }}
+        run: |
+          set -euo pipefail
+          kill "$(cat /tmp/mock_rpc.pid)" || true
+          test "$VERDICT" = "PASS"
+          test "$EXIT_CODE" = "0"
+          python3 -c 'import json; d=json.load(open("e2e7.json")); assert d["verdict"]=="PASS"; assert d["rpc_enrichment"] is not None'
+          ! grep -q "MOCK_SECRET_REDACTION_CHECK" e2e7.json
+
+      - name: E2E 8 - Unknown mode fails closed
+        id: e2e_bad_mode
+        continue-on-error: true
+        uses: ./
+        with:
+          mode: bogus
+          xdr-path: tests/fixtures/clean_classic_bounded.xdr.b64
+          policy: tests/fixtures/policy_strict.toml
+
+      - name: Assert E2E 8 failed with exit 3
+        env:
+          OUTCOME: ${{ steps.e2e_bad_mode.outcome }}
+          EXIT_CODE: ${{ steps.e2e_bad_mode.outputs.exit-code }}
+        run: |
+          set -euo pipefail
+          test "$OUTCOME" = "failure"
+          test "$EXIT_CODE" = "3"
