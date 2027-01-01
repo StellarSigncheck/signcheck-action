@@ -17,7 +17,7 @@
 
 ## Usage Examples
 
-For high-security pipelines, pin this action to a full 40-character commit SHA (or use `@v0.2.0` once the `v0.2.0` tag is published).
+For high-security pipelines, pin this action to a full 40-character commit SHA (or use `@v0.3.0` once the `v0.3.0` tag is published).
 
 ### 1. Using a SHA-256-Verified Policy Pack + SARIF Upload
 
@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: StellarSigncheck/signcheck-action@v0.2.0
+      - uses: StellarSigncheck/signcheck-action@v0.3.0
         with:
           xdr-path: path/to/unsigned_tx.xdr.b64
           policy-pack: treasury-strict-testnet
@@ -39,7 +39,7 @@ jobs:
           upload-sarif: "true"
 ```
 
-### 2. Offline Structural Diff (`mode: diff`)
+### 2. Offline Structural Diff (`mode: diff` + SARIF 2.1.0)
 
 ```yaml
 jobs:
@@ -47,16 +47,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: StellarSigncheck/signcheck-action@v0.2.0
+      - uses: StellarSigncheck/signcheck-action@v0.3.0
         with:
           mode: diff
           left-xdr: baseline_tx.xdr.b64
           right-xdr: candidate_tx.xdr.b64
           ignore-sequence: "true"
           fail-on-escalation: "true"
+          sarif-out: diff-report.sarif
 ```
 
-### 3. Opt-In Read-Only CAP-85 RPC Enrichment
+### 3. Opt-In Read-Only CAP-85 & Contract-Instance Wasm RPC Enrichment
 
 ```yaml
 jobs:
@@ -64,7 +65,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: StellarSigncheck/signcheck-action@v0.2.0
+      - uses: StellarSigncheck/signcheck-action@v0.3.0
         with:
           xdr-path: path/to/deploy_tx.xdr.b64
           policy: policy.toml
@@ -85,7 +86,7 @@ jobs:
 | `left-xdr` | Diff only | `""` | Path to baseline XDR file (`mode: diff`). |
 | `right-xdr` | Diff only | `""` | Path to candidate XDR file (`mode: diff`). |
 | `policy` | No | `""` | Path to a local TOML v1 `policy.toml` (mutually exclusive with `policy-pack`). |
-| `policy-pack` | No | `""` | Curated pack ID from `StellarSigncheck/signcheck-packs` `v0.2.0` (`treasury-strict`, `treasury-strict-mainnet`, `treasury-strict-testnet`, `soroban-defi-standard`, `soroban-cap85-governed`, `ci-release-gate`). |
+| `policy-pack` | No | `""` | Curated pack ID from `StellarSigncheck/signcheck-packs` `v0.3.0` (`treasury-strict`, `treasury-strict-mainnet`, `treasury-strict-testnet`, `soroban-defi-standard`, `soroban-cap85-governed`, `soroban-upgrade-governed`, `classic-issuer-strict`, `ci-release-gate`). |
 | `input-format` | No | `"auto"` | `auto`, `base64`, or `binary`. |
 | `payload-type` | No | `"auto"` | `auto`, `envelope`, or `auth-entry`. |
 | `network` | No | `""` | Operator-declared network alias (`mainnet`, `testnet`, `futurenet`). |
@@ -102,9 +103,9 @@ jobs:
 | `fail-on-warn` | No | `"false"` | Promote `warn` findings to `BLOCK` (`exit 2`) in `mode: check`. |
 | `fail-on-block` | No | `"true"` | Fail step on exit code `2`; exit `1`/`3` always fails. |
 | `json-out` | No | `"signcheck-report.json"` | Output path for canonical JSON v1 report. |
-| `sarif-out` | No | `"signcheck-report.sarif"` | Output path for SARIF 2.1.0 report in `mode: check` (empty string skips SARIF). |
-| `upload-sarif` | No | `"false"` | Upload SARIF 2.1.0 via SHA-pinned `github/codeql-action/upload-sarif` (`mode: check` only). |
-| `signcheck-version` | No | `"v0.2.0"` | Pinned `stellar-signcheck` release version (`v0.2.0` only). |
+| `sarif-out` | No | `"signcheck-report.sarif"` | Output path for SARIF 2.1.0 report in `mode: check` or `mode: diff` (empty string skips SARIF). |
+| `upload-sarif` | No | `"false"` | Upload SARIF 2.1.0 via SHA-pinned `github/codeql-action/upload-sarif`. |
+| `signcheck-version` | No | `"v0.3.0"` | Pinned `stellar-signcheck` release version (`v0.3.0` only). |
 
 ## Outputs
 
@@ -130,7 +131,7 @@ jobs:
 
 - Zero `${{ inputs.* }}` interpolation inside `run:` shell scripts; all inputs are passed via `env:` to prevent command injection.
 - `rpc-header` is masked via `::add-mask::` and passed strictly via `SIGNCHECK_RPC_HEADER`, never on CLI argv.
-- Hardcoded SHA-256 verification before extraction for all 4 `stellar-signcheck v0.2.0` platform tarballs (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`) and all 6 `signcheck-packs v0.2.0` packs.
+- Hardcoded SHA-256 verification before extraction for all 4 `stellar-signcheck v0.3.0` platform tarballs (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`) and all 8 `signcheck-packs v0.3.0` packs.
 - Requires only `contents: read` by default (`security-events: write` only when `upload-sarif: "true"`).
 
 ## Documentation
