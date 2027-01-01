@@ -58,9 +58,9 @@ if [ -n "$RPC_HEADER" ]; then
 fi
 
 # 1. Strict input validation before any download
-SIGNCHECK_VERSION="${INPUT_SIGNCHECK_VERSION:-v0.2.0}"
-if [ "$SIGNCHECK_VERSION" != "v0.2.0" ]; then
-  fail_config "unsupported signcheck-version '${SIGNCHECK_VERSION}' (only v0.2.0 is pinned)"
+SIGNCHECK_VERSION="${INPUT_SIGNCHECK_VERSION:-v0.3.0}"
+if [ "$SIGNCHECK_VERSION" != "v0.3.0" ]; then
+  fail_config "unsupported signcheck-version '${SIGNCHECK_VERSION}' (only v0.3.0 is pinned)"
 fi
 
 MODE="${INPUT_MODE:-check}"
@@ -137,11 +137,17 @@ if [ -n "$POLICY_PACK" ]; then
     ci-release-gate)
       PACK_SHA256="617ec7d94a184f27799d6c8f65b07678a7590f026eed0b1b7d0fd5576ff5a329"
       ;;
+    classic-issuer-strict)
+      PACK_SHA256="8dc340878930d8ebe707b245cdcfa466c1373cb258ff1649054b0d04b7c9e006"
+      ;;
     soroban-cap85-governed)
       PACK_SHA256="5d8a35fed09c0683fb4ae0690471555263f1337e560a7d885d583e39b73dc3b7"
       ;;
     soroban-defi-standard)
       PACK_SHA256="30a661450add4107c92baada78d12de3462aef7ca59596a66c3daa35b4362b3f"
+      ;;
+    soroban-upgrade-governed)
+      PACK_SHA256="ed0b935686cc64e3573f593531f4b6a907d4b327be26e0a854a6bbc502ae9706"
       ;;
     treasury-strict)
       PACK_SHA256="731b2c7983ad9ae6b50b024b762c5bfa9725e7fc071d7ae416a2bb298115dc07"
@@ -158,7 +164,7 @@ if [ -n "$POLICY_PACK" ]; then
   esac
 fi
 
-# 2. Detect OS/Arch and map to pinned v0.2.0 tarball SHA-256
+# 2. Detect OS/Arch and map to pinned v0.3.0 tarball SHA-256
 OS_NAME="$(uname -s)"
 ARCH_NAME="$(uname -m)"
 TARGET=""
@@ -167,19 +173,19 @@ TARBALL_SHA256=""
 case "${OS_NAME}:${ARCH_NAME}" in
   Linux:x86_64)
     TARGET="x86_64-unknown-linux-gnu"
-    TARBALL_SHA256="903d9b67fb063e93120994e2ff0ac12ef233f1a63a368eba6854a5a56f748415"
+    TARBALL_SHA256="65ce02782e17b902aeda809956621bfba2539a457ead2d9d26d8154804cbcf7a"
     ;;
   Linux:aarch64|Linux:arm64)
     TARGET="aarch64-unknown-linux-gnu"
-    TARBALL_SHA256="c08f9e4bb75b02be73b9701c03209f157c782f945b83495db0e105013aa0cb03"
+    TARBALL_SHA256="c6540e361c1ef20d7f9494d4c0f5b46a971afe51aad43b58519e9e2f9a430385"
     ;;
   Darwin:arm64|Darwin:aarch64)
     TARGET="aarch64-apple-darwin"
-    TARBALL_SHA256="6361410d3406c35e2d675a0a9f0a1ef8ffa775f56773f8d54b8812b6895effb2"
+    TARBALL_SHA256="7f8578423218a0c0ae22d9bbc0e87bc722dd749e60d5fb591c2de9f4af541ac6"
     ;;
   Darwin:x86_64)
     TARGET="x86_64-apple-darwin"
-    TARBALL_SHA256="6a542430d37e27c35159d467f2824a621cc3a7e81455a676e2ec513c474e1067"
+    TARBALL_SHA256="963ea3caa89c4bc7d40493397c9738dab3c3796d8af6e67ce85a045dce54df89"
     ;;
   *)
     echo "error: unsupported runner platform ${OS_NAME}/${ARCH_NAME}" >&2
@@ -200,7 +206,7 @@ tar -xzf "$TARBALL_PATH" -C "$WORK_DIR"
 
 BIN_PATH="${WORK_DIR}/stellar-signcheck-${SIGNCHECK_VERSION}-${TARGET}/stellar-signcheck"
 VER_OUT="$("$BIN_PATH" --version)"
-if [ "$VER_OUT" != "stellar-signcheck 0.2.0" ]; then
+if [ "$VER_OUT" != "stellar-signcheck 0.3.0" ]; then
   echo "error: unexpected binary version '${VER_OUT}'" >&2
   exit 1
 fi
@@ -209,11 +215,11 @@ fi
 RESOLVED_POLICY="$POLICY_FILE"
 POLICY_LABEL="$POLICY_FILE"
 if [ -n "$POLICY_PACK" ]; then
-  PACK_URL="https://raw.githubusercontent.com/StellarSigncheck/signcheck-packs/c0c02ab3acf48f23885c758bbe4ead274058aaad/packs/${POLICY_PACK}/policy.toml"
+  PACK_URL="https://raw.githubusercontent.com/StellarSigncheck/signcheck-packs/232dcb68095f45769fe54909080123d8e04698e4/packs/${POLICY_PACK}/policy.toml"
   RESOLVED_POLICY="${WORK_DIR}/policy.toml"
   curl -fsSL "$PACK_URL" -o "$RESOLVED_POLICY"
   verify_sha256 "$PACK_SHA256" "$RESOLVED_POLICY"
-  POLICY_LABEL="pack:${POLICY_PACK} (v0.2.0)"
+  POLICY_LABEL="pack:${POLICY_PACK} (v0.3.0)"
 fi
 
 JSON_OUT="${INPUT_JSON_OUT:-signcheck-report.json}"
@@ -256,6 +262,28 @@ if [ "$MODE" = "diff" ]; then
   "$BIN_PATH" "${DIFF_ARGS[@]}" --format json --out "$JSON_OUT"
   RC=$?
   set -e
+
+  SARIF_EMITTED=""
+  if [ -n "$SARIF_OUT" ] && { [ "$RC" -eq 0 ] || [ "$RC" -eq 2 ]; }; then
+    set +e
+    "$BIN_PATH" "${DIFF_ARGS[@]}" --format sarif --out "$SARIF_OUT"
+    SARIF_RC=$?
+    set -e
+    if [ "$SARIF_RC" -eq 0 ] || [ "$SARIF_RC" -eq 2 ]; then
+      SARIF_EMITTED="$SARIF_OUT"
+    else
+      RC="$SARIF_RC"
+      write_output "verdict" "ERROR"
+      write_output "exit-code" "$RC"
+      write_output "json-report" "$JSON_OUT"
+      write_output "sarif-report" ""
+      write_output "findings-count" "0"
+      write_output "diff-identical" ""
+      write_output "diff-highest-risk" ""
+      write_output "diff-json-path" ""
+      exit "$RC"
+    fi
+  fi
 
   VERDICT="ERROR"
   FINDINGS_COUNT="0"
@@ -311,7 +339,7 @@ EOF
   write_output "verdict" "$VERDICT"
   write_output "exit-code" "$RC"
   write_output "json-report" "$JSON_EMITTED"
-  write_output "sarif-report" ""
+  write_output "sarif-report" "$SARIF_EMITTED"
   write_output "findings-count" "$FINDINGS_COUNT"
   write_output "diff-identical" "$DIFF_IDENTICAL"
   write_output "diff-highest-risk" "$DIFF_HIGHEST_RISK"
@@ -437,8 +465,32 @@ if summary_path:
         ledger = rpc.get("ledger_sequence")
         resolutions = rpc.get("cap85_resolutions") or []
         resolved = sum(1 for r in resolutions if isinstance(r, dict) and r.get("status") == "RESOLVED")
-        lines.append(f"| RPC Enrichment | `{endpoint}` (ledger `{ledger}`, CAP-85 resolved `{resolved}/{len(resolutions)}`) |")
+        wasm_res = rpc.get("contract_wasm_resolutions") or []
+        wasm_ok = sum(
+            1
+            for r in wasm_res
+            if isinstance(r, dict) and r.get("status") in ("RESOLVED_WASM", "RESOLVED_STELLAR_ASSET")
+        )
+        rpc_detail = f"`{endpoint}` (ledger `{ledger}`, CAP-85 resolved `{resolved}/{len(resolutions)}`"
+        if wasm_res:
+            rpc_detail += f", contract Wasm resolved `{wasm_ok}/{len(wasm_res)}`"
+        rpc_detail += ")"
+        lines.append(f"| RPC Enrichment | {rpc_detail} |")
     lines.append("")
+    if isinstance(rpc, dict) and (rpc.get("contract_wasm_resolutions") or []):
+        lines.extend([
+            "#### Contract-Instance Wasm Resolutions (TOCTOU boundary at ledger)",
+            "",
+            "| Contract ID | Status | Wasm Hash | Ledger |",
+            "| :--- | :--- | :--- | :--- |",
+        ])
+        for item in (rpc.get("contract_wasm_resolutions") or [])[:20]:
+            cid = str(item.get("contract_id", "")).replace("|", "\\|")
+            st = str(item.get("status", "")).replace("|", "\\|")
+            wh = str(item.get("resolved_wasm_hash") or "none").replace("|", "\\|")
+            lr = item.get("resolved_at_ledger", "")
+            lines.append(f"| `{cid}` | `{st}` | `{wh}` | `{lr}` |")
+        lines.append("")
     if findings:
         lines.extend([
             "| Rule ID | Severity | Status | XDR Path | Message |",
