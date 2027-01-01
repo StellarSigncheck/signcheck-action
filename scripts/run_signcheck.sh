@@ -32,38 +32,62 @@ fail_config() {
   write_output "json-report" ""
   write_output "sarif-report" ""
   write_output "findings-count" "0"
+  write_output "diff-identical" ""
+  write_output "diff-highest-risk" ""
+  write_output "diff-json-path" ""
   exit 3
 }
 
+validate_bool() {
+  local name="$1"
+  local val="$2"
+  if [ "$val" != "true" ] && [ "$val" != "false" ]; then
+    fail_config "${name} must be 'true' or 'false'"
+  fi
+}
+
+# Mask rpc-header immediately if supplied (never echo or pass on CLI argv)
+RPC_HEADER="${INPUT_RPC_HEADER:-}"
+case "$RPC_HEADER" in
+  *$'\n'*|*$'\r'*)
+    fail_config "rpc-header must not contain CR/LF characters"
+    ;;
+esac
+if [ -n "$RPC_HEADER" ]; then
+  printf '::add-mask::%s\n' "$RPC_HEADER"
+fi
+
 # 1. Strict input validation before any download
-SIGNCHECK_VERSION="${INPUT_SIGNCHECK_VERSION:-v0.1.0}"
-if [ "$SIGNCHECK_VERSION" != "v0.1.0" ]; then
-  fail_config "unsupported signcheck-version '${SIGNCHECK_VERSION}' (only v0.1.0 is pinned)"
+SIGNCHECK_VERSION="${INPUT_SIGNCHECK_VERSION:-v0.2.0}"
+if [ "$SIGNCHECK_VERSION" != "v0.2.0" ]; then
+  fail_config "unsupported signcheck-version '${SIGNCHECK_VERSION}' (only v0.2.0 is pinned)"
 fi
 
-XDR_PATH="${INPUT_XDR_PATH:-}"
-if [ -z "$XDR_PATH" ]; then
-  fail_config "xdr-path is required"
-fi
-
-POLICY_FILE="${INPUT_POLICY:-}"
-POLICY_PACK="${INPUT_POLICY_PACK:-}"
-if [ -n "$POLICY_FILE" ] && [ -n "$POLICY_PACK" ]; then
-  fail_config "policy and policy-pack are mutually exclusive"
-fi
-if [ -z "$POLICY_FILE" ] && [ -z "$POLICY_PACK" ]; then
-  fail_config "exactly one of policy or policy-pack must be provided"
+MODE="${INPUT_MODE:-check}"
+if [ "$MODE" != "check" ] && [ "$MODE" != "diff" ]; then
+  fail_config "unsupported mode '${MODE}' (expected 'check' or 'diff')"
 fi
 
 FAIL_ON_WARN="${INPUT_FAIL_ON_WARN:-false}"
-if [ "$FAIL_ON_WARN" != "true" ] && [ "$FAIL_ON_WARN" != "false" ]; then
-  fail_config "fail-on-warn must be 'true' or 'false'"
-fi
+validate_bool "fail-on-warn" "$FAIL_ON_WARN"
 
 FAIL_ON_BLOCK="${INPUT_FAIL_ON_BLOCK:-true}"
-if [ "$FAIL_ON_BLOCK" != "true" ] && [ "$FAIL_ON_BLOCK" != "false" ]; then
-  fail_config "fail-on-block must be 'true' or 'false'"
-fi
+validate_bool "fail-on-block" "$FAIL_ON_BLOCK"
+
+ALLOW_INSECURE_HTTP="${INPUT_ALLOW_INSECURE_HTTP:-false}"
+validate_bool "allow-insecure-http" "$ALLOW_INSECURE_HTTP"
+
+IGNORE_SEQUENCE="${INPUT_IGNORE_SEQUENCE:-false}"
+validate_bool "ignore-sequence" "$IGNORE_SEQUENCE"
+
+IGNORE_TIME_BOUNDS_SHIFT="${INPUT_IGNORE_TIME_BOUNDS_SHIFT:-false}"
+validate_bool "ignore-time-bounds-shift" "$IGNORE_TIME_BOUNDS_SHIFT"
+
+FAIL_ON_CHANGE="${INPUT_FAIL_ON_CHANGE:-false}"
+validate_bool "fail-on-change" "$FAIL_ON_CHANGE"
+
+FAIL_ON_ESCALATION="${INPUT_FAIL_ON_ESCALATION:-true}"
+validate_bool "fail-on-escalation" "$FAIL_ON_ESCALATION"
 
 case "${INPUT_JSON_OUT:-}" in
   *$'\n'*|*$'\r'*)
@@ -76,11 +100,45 @@ case "${INPUT_SARIF_OUT:-}" in
     ;;
 esac
 
+XDR_PATH="${INPUT_XDR_PATH:-}"
+LEFT_XDR="${INPUT_LEFT_XDR:-}"
+RIGHT_XDR="${INPUT_RIGHT_XDR:-}"
+POLICY_FILE="${INPUT_POLICY:-}"
+POLICY_PACK="${INPUT_POLICY_PACK:-}"
+RPC_URL="${INPUT_RPC_URL:-}"
+RPC_TIMEOUT_MS="${INPUT_RPC_TIMEOUT_MS:-}"
+
+if [ -n "$POLICY_FILE" ] && [ -n "$POLICY_PACK" ]; then
+  fail_config "policy and policy-pack are mutually exclusive"
+fi
+
+if [ "$MODE" = "check" ]; then
+  if [ -z "$XDR_PATH" ]; then
+    fail_config "xdr-path is required when mode is 'check'"
+  fi
+  if [ -z "$POLICY_FILE" ] && [ -z "$POLICY_PACK" ]; then
+    fail_config "exactly one of policy or policy-pack must be provided when mode is 'check'"
+  fi
+  if [ -n "$RPC_HEADER" ] && [ -z "$RPC_URL" ]; then
+    fail_config "rpc-header requires rpc-url"
+  fi
+else
+  if [ -z "$LEFT_XDR" ] || [ -z "$RIGHT_XDR" ]; then
+    fail_config "left-xdr and right-xdr are required when mode is 'diff'"
+  fi
+  if [ -n "$RPC_URL" ] || [ -n "$RPC_HEADER" ] || [ -n "$RPC_TIMEOUT_MS" ] || [ "$ALLOW_INSECURE_HTTP" = "true" ]; then
+    fail_config "rpc inputs are not supported when mode is 'diff'"
+  fi
+fi
+
 PACK_SHA256=""
 if [ -n "$POLICY_PACK" ]; then
   case "$POLICY_PACK" in
     ci-release-gate)
       PACK_SHA256="617ec7d94a184f27799d6c8f65b07678a7590f026eed0b1b7d0fd5576ff5a329"
+      ;;
+    soroban-cap85-governed)
+      PACK_SHA256="5d8a35fed09c0683fb4ae0690471555263f1337e560a7d885d583e39b73dc3b7"
       ;;
     soroban-defi-standard)
       PACK_SHA256="30a661450add4107c92baada78d12de3462aef7ca59596a66c3daa35b4362b3f"
@@ -100,7 +158,7 @@ if [ -n "$POLICY_PACK" ]; then
   esac
 fi
 
-# 2. Detect OS/Arch and map to pinned v0.1.0 tarball SHA-256
+# 2. Detect OS/Arch and map to pinned v0.2.0 tarball SHA-256
 OS_NAME="$(uname -s)"
 ARCH_NAME="$(uname -m)"
 TARGET=""
@@ -109,19 +167,19 @@ TARBALL_SHA256=""
 case "${OS_NAME}:${ARCH_NAME}" in
   Linux:x86_64)
     TARGET="x86_64-unknown-linux-gnu"
-    TARBALL_SHA256="1746364719d731ff44ee9083187ec22983e5332bac8268d33ac877f335ced58e"
+    TARBALL_SHA256="903d9b67fb063e93120994e2ff0ac12ef233f1a63a368eba6854a5a56f748415"
     ;;
   Linux:aarch64|Linux:arm64)
     TARGET="aarch64-unknown-linux-gnu"
-    TARBALL_SHA256="ae5f6fa6057cfac6fc674f4efc94c691fd116da743d1166e143235dd5542e093"
+    TARBALL_SHA256="c08f9e4bb75b02be73b9701c03209f157c782f945b83495db0e105013aa0cb03"
     ;;
   Darwin:arm64|Darwin:aarch64)
     TARGET="aarch64-apple-darwin"
-    TARBALL_SHA256="1bb729842f4d70318f5861b171ccf6632e2d75be55ef89b484f331e5780ae8ba"
+    TARBALL_SHA256="6361410d3406c35e2d675a0a9f0a1ef8ffa775f56773f8d54b8812b6895effb2"
     ;;
   Darwin:x86_64)
     TARGET="x86_64-apple-darwin"
-    TARBALL_SHA256="4a3d62a3ed51b1aa9feccf3a41090be047a8021214236f391e62de972edfa52f"
+    TARBALL_SHA256="6a542430d37e27c35159d467f2824a621cc3a7e81455a676e2ec513c474e1067"
     ;;
   *)
     echo "error: unsupported runner platform ${OS_NAME}/${ARCH_NAME}" >&2
@@ -142,7 +200,7 @@ tar -xzf "$TARBALL_PATH" -C "$WORK_DIR"
 
 BIN_PATH="${WORK_DIR}/stellar-signcheck-${SIGNCHECK_VERSION}-${TARGET}/stellar-signcheck"
 VER_OUT="$("$BIN_PATH" --version)"
-if [ "$VER_OUT" != "stellar-signcheck 0.1.0" ]; then
+if [ "$VER_OUT" != "stellar-signcheck 0.2.0" ]; then
   echo "error: unexpected binary version '${VER_OUT}'" >&2
   exit 1
 fi
@@ -151,17 +209,127 @@ fi
 RESOLVED_POLICY="$POLICY_FILE"
 POLICY_LABEL="$POLICY_FILE"
 if [ -n "$POLICY_PACK" ]; then
-  PACK_URL="https://raw.githubusercontent.com/StellarSigncheck/signcheck-packs/v0.1.0/packs/${POLICY_PACK}/policy.toml"
+  PACK_URL="https://raw.githubusercontent.com/StellarSigncheck/signcheck-packs/c0c02ab3acf48f23885c758bbe4ead274058aaad/packs/${POLICY_PACK}/policy.toml"
   RESOLVED_POLICY="${WORK_DIR}/policy.toml"
   curl -fsSL "$PACK_URL" -o "$RESOLVED_POLICY"
   verify_sha256 "$PACK_SHA256" "$RESOLVED_POLICY"
-  POLICY_LABEL="pack:${POLICY_PACK} (v0.1.0)"
+  POLICY_LABEL="pack:${POLICY_PACK} (v0.2.0)"
 fi
 
-# 4. Build safe argv array (zero eval, zero unquoted expansions)
 JSON_OUT="${INPUT_JSON_OUT:-signcheck-report.json}"
 SARIF_OUT="${INPUT_SARIF_OUT:-}"
 
+# 4. Execute diff mode (offline structural diff)
+if [ "$MODE" = "diff" ]; then
+  DIFF_ARGS=(
+    "diff"
+    "$LEFT_XDR"
+    "$RIGHT_XDR"
+    "--input-format"
+    "${INPUT_INPUT_FORMAT:-auto}"
+    "--payload-type"
+    "${INPUT_PAYLOAD_TYPE:-auto}"
+  )
+  if [ -n "$RESOLVED_POLICY" ]; then
+    DIFF_ARGS+=("--policy" "$RESOLVED_POLICY")
+  fi
+  if [ -n "${INPUT_NETWORK:-}" ]; then
+    DIFF_ARGS+=("--network" "$INPUT_NETWORK")
+  fi
+  if [ -n "${INPUT_NETWORK_PASSPHRASE:-}" ]; then
+    DIFF_ARGS+=("--network-passphrase" "$INPUT_NETWORK_PASSPHRASE")
+  fi
+  if [ "$IGNORE_SEQUENCE" = "true" ]; then
+    DIFF_ARGS+=("--ignore-sequence")
+  fi
+  if [ "$IGNORE_TIME_BOUNDS_SHIFT" = "true" ]; then
+    DIFF_ARGS+=("--ignore-time-bounds-shift")
+  fi
+  if [ "$FAIL_ON_CHANGE" = "true" ]; then
+    DIFF_ARGS+=("--fail-on-change")
+  fi
+  if [ "$FAIL_ON_ESCALATION" = "true" ]; then
+    DIFF_ARGS+=("--fail-on-escalation")
+  fi
+
+  set +e
+  "$BIN_PATH" "${DIFF_ARGS[@]}" --format json --out "$JSON_OUT"
+  RC=$?
+  set -e
+
+  VERDICT="ERROR"
+  FINDINGS_COUNT="0"
+  DIFF_IDENTICAL=""
+  DIFF_HIGHEST_RISK=""
+  JSON_EMITTED=""
+
+  if [ -f "$JSON_OUT" ] && { [ "$RC" -eq 0 ] || [ "$RC" -eq 2 ]; }; then
+    JSON_EMITTED="$JSON_OUT"
+    if [ "$RC" -eq 0 ]; then
+      VERDICT="PASS"
+    else
+      VERDICT="BLOCK"
+    fi
+    PARSED="$(python3 - "$JSON_OUT" "$RC" "${GITHUB_STEP_SUMMARY:-}" <<'EOF'
+import json, sys
+
+json_path, rc, summary_path = sys.argv[1:4]
+with open(json_path, "r", encoding="utf-8") as f:
+    rep = json.load(f)
+
+summary = rep.get("summary", {})
+identical = "true" if summary.get("identical") else "false"
+highest_risk = summary.get("highest_risk") or "NONE"
+counts = summary.get("counts", {})
+c_info = int(counts.get("info", 0))
+c_low = int(counts.get("low", 0))
+c_elevated = int(counts.get("elevated", 0))
+c_critical = int(counts.get("critical", 0))
+total_changes = c_info + c_low + c_elevated + c_critical
+
+if summary_path:
+    lines = [
+        "### StellarSigncheck Diff Report",
+        "",
+        "| Field | Value |",
+        "| :--- | :--- |",
+        f"| Identical | `{identical}` |",
+        f"| Highest Risk | `{highest_risk}` |",
+        f"| Exit Code | `{rc}` |",
+        f"| Critical / Elevated / Low / Info | `{c_critical}` / `{c_elevated}` / `{c_low}` / `{c_info}` |",
+        "",
+    ]
+    with open(summary_path, "a", encoding="utf-8") as sf:
+        sf.write("\n".join(lines) + "\n")
+
+print(f"{identical}|{highest_risk}|{total_changes}")
+EOF
+)"
+    IFS='|' read -r DIFF_IDENTICAL DIFF_HIGHEST_RISK FINDINGS_COUNT <<< "$PARSED"
+  fi
+
+  write_output "verdict" "$VERDICT"
+  write_output "exit-code" "$RC"
+  write_output "json-report" "$JSON_EMITTED"
+  write_output "sarif-report" ""
+  write_output "findings-count" "$FINDINGS_COUNT"
+  write_output "diff-identical" "$DIFF_IDENTICAL"
+  write_output "diff-highest-risk" "$DIFF_HIGHEST_RISK"
+  write_output "diff-json-path" "$JSON_EMITTED"
+
+  if [ "$RC" -eq 0 ]; then
+    exit 0
+  elif [ "$RC" -eq 2 ]; then
+    if [ "$FAIL_ON_BLOCK" = "true" ]; then
+      exit 2
+    fi
+    exit 0
+  else
+    exit "$RC"
+  fi
+fi
+
+# 5. Build safe argv array for check mode (zero eval, zero unquoted expansions)
 BASE_ARGS=(
   "check"
   "$XDR_PATH"
@@ -185,17 +353,34 @@ fi
 if [ "$FAIL_ON_WARN" = "true" ]; then
   BASE_ARGS+=("--fail-on-warn")
 fi
+if [ -n "$RPC_URL" ]; then
+  BASE_ARGS+=("--rpc-url" "$RPC_URL")
+  if [ -n "$RPC_TIMEOUT_MS" ]; then
+    BASE_ARGS+=("--rpc-timeout-ms" "$RPC_TIMEOUT_MS")
+  fi
+  if [ "$ALLOW_INSECURE_HTTP" = "true" ]; then
+    BASE_ARGS+=("--allow-insecure-http")
+  fi
+fi
 
-# 5. Execute JSON check and capture exact exit code
+run_signcheck_cmd() {
+  if [ -n "$RPC_HEADER" ]; then
+    SIGNCHECK_RPC_HEADER="$RPC_HEADER" "$BIN_PATH" "$@"
+  else
+    "$BIN_PATH" "$@"
+  fi
+}
+
+# 6. Execute JSON check and capture exact exit code
 set +e
-"$BIN_PATH" "${BASE_ARGS[@]}" --format json --out "$JSON_OUT"
+run_signcheck_cmd "${BASE_ARGS[@]}" --format json --out "$JSON_OUT"
 RC=$?
 set -e
 
 SARIF_EMITTED=""
 if [ -n "$SARIF_OUT" ] && { [ "$RC" -eq 0 ] || [ "$RC" -eq 2 ]; }; then
   set +e
-  "$BIN_PATH" "${BASE_ARGS[@]}" --format sarif --out "$SARIF_OUT"
+  run_signcheck_cmd "${BASE_ARGS[@]}" --format sarif --out "$SARIF_OUT"
   SARIF_RC=$?
   set -e
   if [ "$SARIF_RC" -eq 0 ] || [ "$SARIF_RC" -eq 2 ]; then
@@ -207,11 +392,14 @@ if [ -n "$SARIF_OUT" ] && { [ "$RC" -eq 0 ] || [ "$RC" -eq 2 ]; }; then
     write_output "json-report" "$JSON_OUT"
     write_output "sarif-report" ""
     write_output "findings-count" "0"
+    write_output "diff-identical" ""
+    write_output "diff-highest-risk" ""
+    write_output "diff-json-path" ""
     exit "$RC"
   fi
 fi
 
-# 6. Extract verdict & findings count and render GitHub Step Summary
+# 7. Extract verdict & findings count and render GitHub Step Summary
 VERDICT="ERROR"
 FINDINGS_COUNT="0"
 JSON_EMITTED=""
@@ -229,6 +417,7 @@ verdict = rep.get("verdict", "ERROR")
 findings = rep.get("findings", [])
 net = rep.get("network_context", {})
 net_label = net.get("alias") or net.get("network_id") or "none (Level A)"
+rpc = rep.get("rpc_enrichment")
 
 if summary_path:
     safe_policy = policy_label.replace("\r", " ").replace("\n", " ").replace("|", "\\|")
@@ -242,8 +431,14 @@ if summary_path:
         f"| Policy | `{safe_policy}` |",
         f"| Network | `{net_label}` |",
         f"| Findings | `{len(findings)}` |",
-        "",
     ]
+    if isinstance(rpc, dict):
+        endpoint = str(rpc.get("rpc_url_sanitized", "")).replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+        ledger = rpc.get("ledger_sequence")
+        resolutions = rpc.get("cap85_resolutions") or []
+        resolved = sum(1 for r in resolutions if isinstance(r, dict) and r.get("status") == "RESOLVED")
+        lines.append(f"| RPC Enrichment | `{endpoint}` (ledger `{ledger}`, CAP-85 resolved `{resolved}/{len(resolutions)}`) |")
+    lines.append("")
     if findings:
         lines.extend([
             "| Rule ID | Severity | Status | XDR Path | Message |",
@@ -270,6 +465,9 @@ write_output "exit-code" "$RC"
 write_output "json-report" "$JSON_EMITTED"
 write_output "sarif-report" "$SARIF_EMITTED"
 write_output "findings-count" "$FINDINGS_COUNT"
+write_output "diff-identical" ""
+write_output "diff-highest-risk" ""
+write_output "diff-json-path" ""
 
 if [ "$RC" -eq 0 ]; then
   exit 0
