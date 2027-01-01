@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -131,7 +131,7 @@ jobs:
           test "$OUTCOME" = "failure"
           test "$EXIT_CODE" = "2"
 
-      - name: E2E 5 - Offline diff mode (seq_shift identical)
+      - name: E2E 5 - Offline diff mode (seq_shift identical + SARIF)
         id: e2e_diff_seq
         uses: ./
         with:
@@ -141,17 +141,21 @@ jobs:
           ignore-sequence: "true"
           fail-on-change: "true"
           json-out: e2e5.json
+          sarif-out: e2e5.sarif
 
-      - name: Assert E2E 5 diff identical outputs
+      - name: Assert E2E 5 diff identical outputs and SARIF
         env:
           IDENTICAL: ${{ steps.e2e_diff_seq.outputs.diff-identical }}
           EXIT_CODE: ${{ steps.e2e_diff_seq.outputs.exit-code }}
+          SARIF_REPORT: ${{ steps.e2e_diff_seq.outputs.sarif-report }}
         run: |
           set -euo pipefail
           test "$IDENTICAL" = "true"
           test "$EXIT_CODE" = "0"
+          test "$SARIF_REPORT" = "e2e5.sarif"
+          python3 -c 'import json; s=json.load(open("e2e5.sarif")); assert s["version"]=="2.1.0"; assert s["runs"][0]["results"]==[]'
 
-      - name: E2E 6 - Offline diff mode (soroban_args CRITICAL escalation)
+      - name: E2E 6 - Offline diff mode (soroban_args CRITICAL escalation + SARIF)
         id: e2e_diff_crit
         continue-on-error: true
         uses: ./
@@ -161,19 +165,23 @@ jobs:
           right-xdr: tests/fixtures/soroban_args_right.xdr.b64
           fail-on-escalation: "true"
           json-out: e2e6.json
+          sarif-out: e2e6.sarif
 
-      - name: Assert E2E 6 diff escalation outputs
+      - name: Assert E2E 6 diff escalation outputs and SARIF
         env:
           OUTCOME: ${{ steps.e2e_diff_crit.outcome }}
           RISK: ${{ steps.e2e_diff_crit.outputs.diff-highest-risk }}
           EXIT_CODE: ${{ steps.e2e_diff_crit.outputs.exit-code }}
           FINDINGS_COUNT: ${{ steps.e2e_diff_crit.outputs.findings-count }}
+          SARIF_REPORT: ${{ steps.e2e_diff_crit.outputs.sarif-report }}
         run: |
           set -euo pipefail
           test "$OUTCOME" = "failure"
           test "$RISK" = "CRITICAL"
           test "$EXIT_CODE" = "2"
           test "$FINDINGS_COUNT" -gt 0
+          test "$SARIF_REPORT" = "e2e6.sarif"
+          python3 -c 'import json; s=json.load(open("e2e6.sarif")); assert s["version"]=="2.1.0"; r=s["runs"][0]["results"]; assert any(x["ruleId"]=="SC-DIFF-001" for x in r)'
 
       - name: E2E 7 - Start hermetic loopback mock RPC server
         run: |
@@ -237,3 +245,41 @@ jobs:
           set -euo pipefail
           test "$OUTCOME" = "failure"
           test "$EXIT_CODE" = "3"
+
+      - name: E2E 9 - Pinned v0.3.0 pack classic-issuer-strict (PASS)
+        id: e2e_pack_issuer
+        uses: ./
+        with:
+          xdr-path: tests/fixtures/clean_classic_bounded.xdr.b64
+          policy-pack: classic-issuer-strict
+          json-out: e2e9.json
+          sarif-out: ""
+
+      - name: Assert E2E 9 classic-issuer-strict pass
+        env:
+          VERDICT: ${{ steps.e2e_pack_issuer.outputs.verdict }}
+          EXIT_CODE: ${{ steps.e2e_pack_issuer.outputs.exit-code }}
+        run: |
+          set -euo pipefail
+          test "$VERDICT" = "PASS"
+          test "$EXIT_CODE" = "0"
+
+      - name: E2E 10 - Pinned v0.3.0 pack soroban-upgrade-governed (offline fail-closed WASM)
+        id: e2e_pack_upgrade
+        uses: ./
+        with:
+          xdr-path: tests/fixtures/soroban_args_left.xdr.b64
+          policy-pack: soroban-upgrade-governed
+          fail-on-block: "false"
+          json-out: e2e10.json
+          sarif-out: ""
+
+      - name: Assert E2E 10 soroban-upgrade-governed offline fail-closed
+        env:
+          VERDICT: ${{ steps.e2e_pack_upgrade.outputs.verdict }}
+          EXIT_CODE: ${{ steps.e2e_pack_upgrade.outputs.exit-code }}
+        run: |
+          set -euo pipefail
+          test "$VERDICT" = "BLOCK"
+          test "$EXIT_CODE" = "2"
+          python3 -c 'import json; f=json.load(open("e2e10.json"))["findings"]; assert any(x["rule_id"]=="SC-SOROBAN-WASM-004" for x in f)'

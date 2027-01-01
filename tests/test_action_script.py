@@ -277,6 +277,130 @@ def main():
     assert "::add-mask::" not in proc_crlf.stdout
     print("OK 14: CR/LF in rpc-header rejected fail-closed without ::add-mask:: (rc=3)")
 
+    # 15. Contract-instance Wasm RPC resolution Step Summary + secret redaction
+    import base64 as b64
+    import struct as st
+    from http.server import BaseHTTPRequestHandler
+
+    wasm_secret = "secret-test-token-v030"
+    wasm_hash = mock_rpc_server.WASM_HASH
+
+    class WasmInstanceHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            if self.headers.get("Authorization") != f"Bearer {wasm_secret}":
+                self.send_response(401)
+                self.end_headers()
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            req = json.loads(self.rfile.read(length).decode("utf-8"))
+            method = req.get("method", "")
+            if method == "getNetwork":
+                result = {"passphrase": "Test SDF Network ; September 2015", "protocolVersion": 30}
+            elif method == "getLatestLedger":
+                result = {"id": "00" * 32, "sequence": 234567, "protocolVersion": 30}
+            elif method == "getLedgerEntries":
+                entries = []
+                for k in req.get("params", {}).get("keys", []):
+                    raw_k = b64.b64decode(k)
+                    # LedgerEntryData::ContractData(6) + ext(0) + key_raw[4:] +
+                    # ScVal::ContractInstance(19) + ContractExecutable::Wasm(0) + hash(32B) + storage=None(0)
+                    entry_xdr = (
+                        st.pack(">II", 6, 0)
+                        + raw_k[4:]
+                        + st.pack(">II", 19, 0)
+                        + wasm_hash
+                        + st.pack(">I", 0)
+                    )
+                    entries.append({
+                        "key": k,
+                        "xdr": b64.b64encode(entry_xdr).decode("ascii"),
+                        "liveUntilLedgerSeq": 999999,
+                    })
+                result = {"entries": entries, "latestLedger": 234567}
+            else:
+                result = {}
+            body = json.dumps({"jsonrpc": "2.0", "id": req.get("id", 1), "result": result}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    wasm_srv = HTTPServer(("127.0.0.1", 0), WasmInstanceHandler)
+    wasm_port = wasm_srv.server_address[1]
+    wt = threading.Thread(target=wasm_srv.serve_forever, daemon=True)
+    wt.start()
+    try:
+        with tempfile.TemporaryDirectory(prefix="signcheck-wasm-pol-") as pd:
+            pol_path = pathlib.Path(pd) / "wasm_allow.toml"
+            pol_path.write_text(
+                'schema_version = "1"\n'
+                'name = "test-wasm-allow"\n'
+                '[rules.soroban_contract_wasm]\n'
+                'enabled = true\n'
+                'severity = "block"\n'
+                'on_indeterminate = "block"\n'
+                f'allowed_wasm_hashes = ["{wasm_hash.hex()}"]\n',
+                encoding="utf-8",
+            )
+            rc, outs, j, _, summary, stdout, err = run_action(repo_root, {
+                "INPUT_XDR_PATH": str(fx / "soroban_args_left.xdr.b64"),
+                "INPUT_POLICY": str(pol_path),
+                "INPUT_NETWORK": "testnet",
+                "INPUT_RPC_URL": f"http://127.0.0.1:{wasm_port}",
+                "INPUT_ALLOW_INSECURE_HTTP": "true",
+                "INPUT_RPC_HEADER": f"Authorization: Bearer {wasm_secret}",
+                "INPUT_RPC_TIMEOUT_MS": "5000",
+                "INPUT_SARIF_OUT": "",
+            }, return_stdout=True)
+            assert rc == 0, f"case 15 failed: rc={rc} err={err}"
+            assert outs["verdict"] == "PASS" and outs["exit-code"] == "0"
+            assert "contract Wasm resolved `1/1`" in summary
+            assert "#### Contract-Instance Wasm Resolutions (TOCTOU boundary at ledger)" in summary
+            assert wasm_hash.hex() in summary
+            assert wasm_secret not in json.dumps(j)
+            assert wasm_secret not in summary
+            assert wasm_secret not in err
+            stdout_non_mask = "\n".join(
+                line for line in stdout.splitlines() if not line.startswith("::add-mask::")
+            )
+            assert wasm_secret not in stdout_non_mask
+            print("OK 15: contract-instance Wasm RPC resolution Step Summary + secret redaction (rc=0)")
+    finally:
+        wasm_srv.shutdown()
+
+    # 16. Diff mode SARIF output populated on escalation + fail-closed on SARIF symlink error
+    rc, outs, _, s, _, err = run_action(repo_root, {
+        "INPUT_MODE": "diff",
+        "INPUT_LEFT_XDR": str(fx / "soroban_args_left.xdr.b64"),
+        "INPUT_RIGHT_XDR": str(fx / "soroban_args_right.xdr.b64"),
+        "INPUT_FAIL_ON_ESCALATION": "true",
+    })
+    assert rc == 2 and outs["verdict"] == "BLOCK" and outs["sarif-report"] != ""
+    assert s["version"] == "2.1.0"
+    assert any(r["ruleId"] == "SC-DIFF-001" for r in s["runs"][0]["results"])
+    if os.name == "posix":
+        with tempfile.TemporaryDirectory(prefix="signcheck-diff-symlink-") as sd:
+            sd_path = pathlib.Path(sd)
+            sentinel = sd_path / "sentinel.txt"
+            sentinel.write_text("DO_NOT_OVERWRITE", encoding="utf-8")
+            link = sd_path / "diff.sarif"
+            os.symlink(sentinel, link)
+            rc_s, outs_s, _, _, _, _ = run_action(repo_root, {
+                "INPUT_MODE": "diff",
+                "INPUT_LEFT_XDR": str(fx / "seq_shift_left.xdr.b64"),
+                "INPUT_RIGHT_XDR": str(fx / "seq_shift_right.xdr.b64"),
+                "INPUT_IGNORE_SEQUENCE": "true",
+                "INPUT_SARIF_OUT": str(link),
+            })
+            assert rc_s == 1, f"case 16 symlink expected rc=1, got {rc_s}"
+            assert outs_s["verdict"] == "ERROR" and outs_s["sarif-report"] == ""
+            assert sentinel.read_text(encoding="utf-8") == "DO_NOT_OVERWRITE"
+    print("OK 16: diff mode SARIF output + symlink fail-closed (rc=1, verdict=ERROR)")
+
     print("ALL_ACTION_SCRIPT_TESTS_PASSED")
 
 

@@ -27,7 +27,7 @@ inputs:
     required: false
     default: ""
   policy-pack:
-    description: "Curated pack ID from StellarSigncheck/signcheck-packs v0.2.0 (treasury-strict, treasury-strict-mainnet, treasury-strict-testnet, soroban-defi-standard, soroban-cap85-governed, ci-release-gate). Mutually exclusive with policy."
+    description: "Curated pack ID from StellarSigncheck/signcheck-packs v0.3.0 (treasury-strict, treasury-strict-mainnet, treasury-strict-testnet, soroban-defi-standard, soroban-cap85-governed, soroban-upgrade-governed, classic-issuer-strict, ci-release-gate). Mutually exclusive with policy."
     required: false
     default: ""
   input-format:
@@ -51,7 +51,7 @@ inputs:
     required: false
     default: ""
   rpc-url:
-    description: "Optional read-only Soroban RPC endpoint URL for opt-in CAP-85 enrichment (mode: check only)."
+    description: "Optional read-only Soroban RPC endpoint URL for opt-in CAP-85 and contract-instance Wasm enrichment (mode: check only)."
     required: false
     default: ""
   rpc-timeout-ms:
@@ -95,17 +95,17 @@ inputs:
     required: false
     default: "signcheck-report.json"
   sarif-out:
-    description: "Path to write SARIF 2.1.0 report in check mode (set empty to skip SARIF)."
+    description: "Path to write SARIF 2.1.0 report in check or diff mode (set empty to skip SARIF)."
     required: false
     default: "signcheck-report.sarif"
   upload-sarif:
-    description: "Upload generated SARIF 2.1.0 report to GitHub Code Scanning (check mode only)."
+    description: "Upload generated SARIF 2.1.0 report to GitHub Code Scanning."
     required: false
     default: "false"
   signcheck-version:
-    description: "Pinned StellarSigncheck release version (v0.2.0)."
+    description: "Pinned StellarSigncheck release version (v0.3.0)."
     required: false
-    default: "v0.2.0"
+    default: "v0.3.0"
 
 outputs:
   verdict:
@@ -167,7 +167,7 @@ runs:
       run: "${GITHUB_ACTION_PATH}/scripts/run_signcheck.sh"
 
     - name: Upload SARIF to GitHub Code Scanning
-      if: "!cancelled() && inputs.mode != 'diff' && inputs.upload-sarif == 'true' && inputs.sarif-out != '' && steps.signcheck.outputs.sarif-report != ''"
+      if: "!cancelled() && inputs.upload-sarif == 'true' && inputs.sarif-out != '' && steps.signcheck.outputs.sarif-report != ''"
       uses: github/codeql-action/upload-sarif@85fbd84f16fa50e45d9220231f4d97196476e3bf # codeql-bundle-v2.27.7
       with:
         sarif_file: ${{ steps.signcheck.outputs.sarif-report }}
